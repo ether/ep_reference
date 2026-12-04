@@ -156,7 +156,9 @@ const ALLOWED_TAGS = new Set((
 const DROPPED_TAGS = new Set((
   'applet base button embed form frame frameset iframe input link math ' +
   'meta noscript object script select style svg template textarea title').split(' '));
-const SAFE_HREF = /^(?:https?:|mailto:|\/|#)/i;
+// Fragment-only links are not kept: ids are stripped and every kept link
+// opens in a new tab, so a #fragment could never resolve in the preview.
+const SAFE_HREF = /^(?:https?:|mailto:|\/)/i;
 const SAFE_SRC = /^(?:https?:|\/|data:image\/(?:png|gif|jpe?g|webp);)/i;
 const SAFE_STYLE = /^\s*text-align\s*:\s*(?:left|center|right|justify)\s*;?\s*$/i;
 
