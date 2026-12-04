@@ -146,12 +146,69 @@ const insertReference = (padId, context) => {
   padeditor.ace.focus();
 };
 
+// The referenced pad's exported HTML is untrusted (plugins add markup to it
+// from pad attributes), so it is parsed inertly and only an allow-list of
+// formatting tags and attributes is kept. Never pass it to .html().
+const ALLOWED_TAGS = new Set((
+  'a b blockquote br code del div em h1 h2 h3 h4 h5 h6 i img ins li ol p ' +
+  'pre s span strike strong sub sup table tbody td th thead tr u ul').split(' '));
+// Removed together with their content; any other unknown tag is unwrapped.
+const DROPPED_TAGS = new Set((
+  'applet base button embed form frame frameset iframe input link math ' +
+  'meta noscript object script select style svg template textarea title').split(' '));
+// Fragment-only links are not kept: ids are stripped and every kept link
+// opens in a new tab, so a #fragment could never resolve in the preview.
+const SAFE_HREF = /^(?:https?:|mailto:|\/)/i;
+const SAFE_SRC = /^(?:https?:|\/|data:image\/(?:png|gif|jpe?g|webp);)/i;
+const SAFE_STYLE = /^\s*text-align\s*:\s*(?:left|center|right|justify)\s*;?\s*$/i;
+
+const sanitizeNode = (node) => {
+  for (const child of [...node.childNodes]) {
+    if (child.nodeType === Node.TEXT_NODE) continue;
+    if (child.nodeType !== Node.ELEMENT_NODE) { child.remove(); continue; }
+    const tag = child.tagName.toLowerCase();
+    if (DROPPED_TAGS.has(tag)) { child.remove(); continue; }
+    sanitizeNode(child);
+    if (!ALLOWED_TAGS.has(tag)) { child.replaceWith(...child.childNodes); continue; }
+    for (const {name, value} of [...child.attributes]) {
+      const v = value.trim();
+      const keep =
+          (name === 'href' && tag === 'a' && SAFE_HREF.test(v)) ||
+          (name === 'src' && tag === 'img' && SAFE_SRC.test(v)) ||
+          (name === 'style' && SAFE_STYLE.test(v)) ||
+          (name === 'start' && tag === 'ol' && /^\d+$/.test(v));
+      if (!keep) child.removeAttribute(name);
+    }
+    if (tag === 'a') {
+      child.setAttribute('target', '_blank');
+      child.setAttribute('rel', 'noopener noreferrer');
+    }
+  }
+};
+
+exports.sanitizeExportHTML = (html) => {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const fragment = document.createDocumentFragment();
+  // Keep the export's own stylesheet (generated server-side by core and
+  // plugins, not from pad content) as plain text.
+  for (const el of doc.querySelectorAll('head style')) {
+    const style = document.createElement('style');
+    style.textContent = el.textContent;
+    fragment.appendChild(style);
+  }
+  sanitizeNode(doc.body);
+  fragment.append(...doc.body.childNodes);
+  return fragment;
+};
+
 // Loads a Pads HTML from the export endpoint
 const loadPad = (padId) => {
   $.ajax({
-    url: `./${padId}/export/html`,
+    url: `./${encodeURIComponent(padId)}/export/html`,
+    // Never let jQuery pick a dataType (e.g. script) from the response.
+    dataType: 'text',
     success: (html) => {
-      $('#reference').html(html); // Writes HTML to container
+      $('#reference').empty().append(exports.sanitizeExportHTML(html));
       $('#referenceCreate').attr('disabled', false);
       $('#quotationCreate').attr('disabled', false);
     },
